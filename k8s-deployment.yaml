@@ -1,0 +1,126 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vllm-chat-ui-config
+  namespace: default
+data:
+  nginx.conf: |
+    server {
+        listen 80;
+        server_name _;
+        root /usr/share/nginx/html;
+        index index.html;
+
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        # Enable gzip compression
+        gzip on;
+        gzip_vary on;
+        gzip_min_length 1024;
+        gzip_types text/plain text/css text/xml text/javascript application/javascript application/xml+rss application/json;
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-chat-ui
+  namespace: default
+  labels:
+    app: vllm-chat-ui
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vllm-chat-ui
+  template:
+    metadata:
+      labels:
+        app: vllm-chat-ui
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:alpine
+        ports:
+        - containerPort: 80
+          name: http
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "100m"
+          limits:
+            memory: "128Mi"
+            cpu: "200m"
+        volumeMounts:
+        - name: html
+          mountPath: /usr/share/nginx/html
+          readOnly: true
+        - name: nginx-config
+          mountPath: /etc/nginx/conf.d
+          readOnly: true
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: html
+        configMap:
+          name: vllm-chat-ui-html
+      - name: nginx-config
+        configMap:
+          name: vllm-chat-ui-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-chat-ui
+  namespace: default
+  labels:
+    app: vllm-chat-ui
+spec:
+  type: LoadBalancer
+  selector:
+    app: vllm-chat-ui
+  ports:
+  - port: 80
+    targetPort: 80
+    protocol: TCP
+    name: http
+  sessionAffinity: None
+---
+# Optional: Ingress for custom domain
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vllm-chat-ui
+  namespace: default
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    # Uncomment for HTTPS
+    # cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  rules:
+  - host: chat.your-domain.com  # Change this to your domain
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: vllm-chat-ui
+            port:
+              number: 80
+  # Uncomment for HTTPS
+  # tls:
+  # - hosts:
+  #   - chat.your-domain.com
+  #   secretName: vllm-chat-ui-tls
